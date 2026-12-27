@@ -128,7 +128,7 @@ module Authio
     end
 
     def api_request(access_token:, project_id:, api_url:, method:, path:, body: nil)
-      base = JwksVerifier.strip_trailing_slashes(api_url)
+      base = Configuration.identity_url(api_url)
       uri = URI("#{base}#{path}")
       req_class = Net::HTTP.const_get(method.capitalize)
       req = req_class.new(uri)

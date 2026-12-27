@@ -46,11 +46,44 @@ bundle install
 # config/initializers/authio.rb
 Authio.configure do |config|
   config.api_key = ENV.fetch("AUTHIO_SECRET_KEY", "")
-  # Management API (orgs, users, webhooks). JWT verify uses identity.authio.com.
-  config.api_url = ENV.fetch("AUTHIO_API_URL", "https://api.authio.com")
   config.publishable_key = ENV.fetch("AUTHIO_PUBLISHABLE_KEY", "")
-  # JWKS + issuer for session JWT verify (EdDSA). Defaults to api_url if unset.
-  config.issuer = ENV.fetch("AUTHIO_ISSUER", "https://identity.authio.com")
+  # Rejects tokens issued to other Authio projects, and is needed to sign in.
+  config.project_id = ENV.fetch("AUTHIO_PROJECT_ID")
+  # Only if you use a custom sign-in domain:
+  # config.sign_in_url = "https://auth.acme.com"
+end
+```
+
+Sign-in and token checks use `https://identity.authio.com` by default, so you
+don't need to set `api_url` or `issuer`. Up to 0.3.0 the default was the
+management API (`https://api.authio.com`), which rejected every production
+token; that value is now corrected automatically.
+
+## Sign users in
+
+Add your callback URL to the project's allowed redirect list first.
+
+```ruby
+class SessionsController < ApplicationController
+  def new
+    session[:authio_nonce] = SecureRandom.urlsafe_base64(32)
+    redirect_to Authio::Client.default.sign_in_url(
+      redirect_url: auth_callback_url, state_nonce: session[:authio_nonce],
+    ), allow_other_host: true
+  end
+
+  def callback
+    nonce = session.delete(:authio_nonce)
+    return head :bad_request if nonce.blank? || params[:client_state_nonce] != nonce
+
+    tokens = Authio::Client.default.exchange_code(
+      code: params[:code], redirect_url: auth_callback_url, client_state_nonce: nonce,
+    )
+    cookies[:authio_session] = {
+      value: tokens["access_token"], httponly: true, secure: true, same_site: :lax,
+    }
+    redirect_to root_path
+  end
 end
 ```
 
@@ -84,11 +117,12 @@ end
 
 | Method                                            | Description                                       |
 | ------------------------------------------------- | ------------------------------------------------- |
-| `Authio.configure { |c| ... }`                    | Set api_key / api_url / publishable_key.          |
+| `Authio.configure { |c| ... }`                    | Set project_id / api_key / sign_in_url.           |
 | `Authio::Client.default`                          | Shared singleton.                                 |
 | `client.verify_token(token)`                      | Verify JWT vs cached JWKS. Returns `Session` or `nil`. |
-| `client.sign_in_url(redirect_url: "...")`         | Build the hosted-UI redirect URL.                 |
-| `client.start_magic_link(email:, redirect_url:)`  | POST `/v1/auth/magic-link/start`. Useful for tests. |
+| `client.sign_in_url(redirect_url:, state_nonce:)` | Build the hosted sign-in URL.                      |
+| `client.exchange_code(code:, redirect_url:, client_state_nonce:)` | Exchange the returned code for tokens. |
+| `client.start_magic_link(email:, redirect_url:)`  | POST `/v1/auth/magic-link/send`. Useful for tests. |
 | `Authio::Passkeys.list_passkeys(...)`             | List passkeys for the signed-in user.               |
 | `Authio::Passkeys.rename_passkey(...)`            | Rename a passkey nickname.                          |
 | `Authio::Passkeys.revoke_passkey(...)`            | Revoke a passkey.                                   |
@@ -107,7 +141,7 @@ hosted sign-in UI to add a passkey:
 require "authio"
 
 token = cookies[:authio_session]
-api_url = ENV.fetch("AUTHIO_API_URL", "https://api.authio.com")
+api_url = ENV.fetch("AUTHIO_API_URL", "https://identity.authio.com")
 project_id = ENV.fetch("AUTHIO_PROJECT_ID")
 sign_in_url = ENV.fetch("AUTHIO_SIGN_IN_URL") # hosted UI base, e.g. https://auth.acme.com
 

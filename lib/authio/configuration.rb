@@ -2,12 +2,29 @@
 
 module Authio
   class Configuration
+    # Serves sign-in and the signing keys, and issues every session token.
+    IDENTITY_URL = "https://identity.authio.com"
+    # Authio's hosted sign-in page.
+    SIGN_IN_URL = "https://lobby.authio.com"
+
+    # Other Authio hosts that were given as `api_url`. api.authio.com is the
+    # management API (the default and the README value up to 0.3.0) and does
+    # not serve sign-in; auth-api is an alias of the identity host.
+    LEGACY_API_URLS = ["https://api.authio.com", "https://auth-api.authio.com"].freeze
+
+    # @return [String] the host to call, with the legacy ones corrected
+    def self.identity_url(url)
+      base = JwksVerifier.strip_trailing_slashes(url)
+      LEGACY_API_URLS.include?(base) ? IDENTITY_URL : base
+    end
+
     attr_accessor :api_key, :api_url, :publishable_key, :issuer, :audience,
-                  :project_id
+                  :project_id, :sign_in_url
 
     def initialize
       @api_key = ""
-      @api_url = "https://api.authio.com"
+      @api_url = IDENTITY_URL
+      @sign_in_url = SIGN_IN_URL
       @publishable_key = ""
       @issuer = nil
       @audience = "authio"
@@ -22,11 +39,11 @@ module Authio
     end
 
     def effective_issuer
-      @issuer || JwksVerifier.strip_trailing_slashes(@api_url)
+      @issuer || effective_api_url
     end
 
     def effective_api_url
-      JwksVerifier.strip_trailing_slashes(@api_url)
+      self.class.identity_url(@api_url)
     end
   end
 end

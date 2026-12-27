@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "cgi"
 require "json"
 require "net/http"
 require "time"
@@ -59,27 +58,84 @@ module Authio
     end
 
     # Build the hosted sign-in URL the browser should send the user to.
-    # The hosted UI handles passkey / magic-link / OAuth and redirects
-    # back to `redirect_url` with `?access_token=…` on success.
-    def sign_in_url(redirect_url:)
-      base = configuration.effective_api_url
-      "#{base}/v1/auth/sign-in?publishable_key=#{CGI.escape(configuration.publishable_key)}&redirect_url=#{CGI.escape(redirect_url)}"
+    #
+    # After sign-in the user returns to `redirect_url` with `?code=…` and
+    # `?client_state_nonce=…`; pass both to {#exchange_code}.
+    # `redirect_url` must be on the project's allowed redirect list.
+    #
+    # Pass a random `state_nonce` that you also keep in the user's session,
+    # and compare it on return, to refuse a sign-in someone else started.
+    def sign_in_url(redirect_url:, state_nonce: nil)
+      params = { project_id: require_project_id("sign_in_url"), redirect_uri: redirect_url }
+      params[:client_state_nonce] = state_nonce if state_nonce
+      base = JwksVerifier.strip_trailing_slashes(configuration.sign_in_url)
+      "#{base}/?#{URI.encode_www_form(params)}"
     end
 
-    # Server-side magic-link starter — useful for testing.
+    # Exchange the one-time `code` from the sign-in redirect for tokens.
+    # `redirect_url` must be the one given to {#sign_in_url}.
+    #
+    # @return [Hash] "access_token", "refresh_token", "session_id", "user", …
+    def exchange_code(code:, redirect_url:, client_state_nonce:)
+      post_json(
+        "/v1/auth/session-handoff/exchange",
+        { code: code, redirect_uri: redirect_url, client_state_nonce: client_state_nonce },
+        error_code: "code_exchange_failed",
+      )
+    end
+
+    # Email a magic link. Useful for testing.
     def start_magic_link(email:, redirect_url:)
-      uri = URI("#{configuration.effective_api_url}/v1/auth/magic-link/start")
-      req = Net::HTTP::Post.new(uri, {
+      require_project_id("start_magic_link")
+      post_json(
+        "/v1/auth/magic-link/send",
+        { destination: email, redirect_uri: redirect_url },
+        error_code: "magic_link_failed",
+      )
+    end
+
+    private
+
+    def require_project_id(method)
+      id = configuration.project_id.to_s
+      return id unless id.empty?
+
+      raise Authio::Error.new(
+        code: "project_id_required",
+        message: "authio: #{method} needs your project id. Set AUTHIO_PROJECT_ID or config.project_id.",
+        status: 0,
+      )
+    end
+
+    def post_json(path, body, error_code:)
+      uri = URI("#{configuration.effective_api_url}#{path}")
+      headers = {
+        "accept" => "application/json",
         "content-type" => "application/json",
-        "x-publishable-key" => configuration.publishable_key,
-      })
-      req.body = JSON.generate({ email: email, redirect_url: redirect_url })
+        "x-authio-sdk" => "authio-ruby/#{Authio::VERSION}",
+      }
+      project_id = configuration.project_id.to_s
+      headers["x-authio-project"] = project_id unless project_id.empty?
+      req = Net::HTTP::Post.new(uri, headers)
+      req.body = JSON.generate(body)
       http = Net::HTTP.new(uri.host, uri.port)
       http.use_ssl = uri.scheme == "https"
       res = http.request(req)
-      raise Authio::Error.new(code: "magic_link_failed", message: res.body.to_s, status: res.code.to_i) unless res.is_a?(Net::HTTPSuccess)
+      parsed = parse_object(res.body)
+      return parsed if res.is_a?(Net::HTTPSuccess)
 
-      JSON.parse(res.body) rescue {}
+      raise Authio::Error.new(
+        code: parsed["code"] || error_code,
+        message: parsed["message"] || res.body.to_s,
+        status: res.code.to_i,
+      )
+    end
+
+    def parse_object(body)
+      parsed = JSON.parse(body.to_s)
+      parsed.is_a?(Hash) ? parsed : {}
+    rescue JSON::ParserError
+      {}
     end
   end
 end
