@@ -12,7 +12,7 @@ require_relative "authio/errors"
 #
 #   Authio.configure do |c|
 #     c.api_key = ENV["AUTHIO_SECRET_KEY"]
-#     c.api_url = "https://api.authio.com"
+#     c.project_id = "proj_..."
 #     c.publishable_key = ENV["AUTHIO_PUBLISHABLE_KEY"]
 #   end
 #
