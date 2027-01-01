@@ -30,6 +30,7 @@ module Authio
         issuer: configuration.effective_issuer,
         audience: configuration.audience,
         project_id: configuration.project_id,
+        allow_any_project: configuration.allow_any_project == true,
       )
     end
 
@@ -40,6 +41,8 @@ module Authio
 
       begin
         claims = @verifier.verify(token)
+      rescue Authio::Error
+        raise
       rescue JWT::DecodeError, JWT::VerificationError, JWT::ExpiredSignature, StandardError
         return nil
       end

@@ -16,11 +16,12 @@ module Authio
     CACHE_TTL = 600
     COOLDOWN = 30
 
-    def initialize(api_url:, issuer:, audience:, project_id: nil, http: nil)
+    def initialize(api_url:, issuer:, audience:, project_id: nil, allow_any_project: false, http: nil)
       @api_url = self.class.strip_trailing_slashes(api_url)
       @issuer = issuer
       @audience = audience
       @project_id = project_id
+      @allow_any_project = allow_any_project
       @http = http
       @keys = nil
       @fetched_at = 0
@@ -41,6 +42,7 @@ module Authio
 
     # @return [Hash] decoded JWT claims, e.g. { "sub" => "user_...", ... }
     def verify(token)
+      require_project_id!
       keys = fetch_keys
       payload, = JWT.decode(
         token,
@@ -61,41 +63,35 @@ module Authio
 
     private
 
-    # Tenant binding (security audit 2026-09-18).
-    #
-    # Signature, issuer and audience prove a token came from Authio. They
-    # do NOT prove it was minted for THIS customer: auth-core signs every
-    # tenant with one platform key under one fixed issuer/audience, so
-    # project_id is the only claim that tells two tenants apart. Sign-up
-    # is self-serve, so anyone can create ceo@your-company.com in their
-    # own project and present the resulting token here.
-    #
-    # Unset project_id keeps the previous behaviour and warns once, so
-    # upgrading the gem cannot sign anyone out on its own.
+    def project_bound?
+      !(@project_id.nil? || @project_id.empty?)
+    end
+
+    # Refuse to verify without a project_id, unless the caller opted out
+    # on purpose with allow_any_project: true (tooling for several projects).
+    def require_project_id!
+      return if project_bound? || @allow_any_project
+
+      raise Authio::Error.new(
+        code: "project_id_required",
+        message: "authio: token verification needs your project id. Set AUTHIO_PROJECT_ID " \
+                 "or Authio.configuration.project_id. Only tooling that verifies tokens for " \
+                 "several projects should set allow_any_project: true.",
+        status: 0,
+      )
+    end
+
+    # Tenant binding. Signature, issuer and audience prove a token came
+    # from Authio. They do NOT prove it was minted for THIS customer: every
+    # tenant shares one platform key and issuer/audience, so project_id is
+    # the only claim that tells two tenants apart.
     def assert_tenant(payload)
-      if @project_id.nil? || @project_id.empty?
-        warn_once(
-          :no_project,
-          "authio: no project_id configured, so tokens are not checked against " \
-          "your tenant. Any Authio-issued token will verify here, including one " \
-          "minted in someone else's project. Set AUTHIO_PROJECT_ID or " \
-          "Authio.configuration.project_id.",
-        )
-        return
-      end
+      return unless project_bound?
 
       claimed = payload["project_id"]
       return if claimed == @project_id
 
       raise "authio: token was issued for project #{claimed.inspect}, not #{@project_id.inspect}"
-    end
-
-    def warn_once(key, message)
-      @warned ||= {}
-      return if @warned[key]
-
-      @warned[key] = true
-      warn(message)
     end
 
     def fetch_keys

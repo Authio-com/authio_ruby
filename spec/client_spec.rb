@@ -9,12 +9,21 @@ RSpec.describe Authio::Client do
       c.api_key = "sk_test"
       c.api_url = "https://api.example.test"
       c.publishable_key = "pk_test_xyz"
+      c.project_id = "proj_test"
     end
     Authio::Client.reset_default!
   end
 
   describe "#verify_token" do
     subject(:client) { Authio::Client.new }
+
+    it "raises a configuration error instead of returning nil when no project_id is set" do
+      Authio.configuration.project_id = nil
+      stub_request(:get, "https://api.example.test/v1/auth/.well-known/jwks.json")
+        .to_return(status: 200, body: { keys: [] }.to_json, headers: { "Content-Type" => "application/json" })
+      expect { client.verify_token("not-a-real-jwt") }
+        .to raise_error(Authio::Error) { |e| expect(e.code).to eq("project_id_required") }
+    end
 
     it "returns nil for an empty token" do
       expect(client.verify_token(nil)).to be_nil
