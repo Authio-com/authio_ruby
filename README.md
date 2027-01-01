@@ -54,6 +54,8 @@ Authio.configure do |config|
 end
 ```
 
+Token verification needs `project_id`. Without it, `verify_token` raises `Authio::Error` with code `project_id_required` and names the setting and environment variable to set. Only tooling that verifies tokens for several Authio projects on purpose should set `config.allow_any_project = true`.
+
 Sign-in and token checks use `https://identity.authio.com` by default, so you
 don't need to set `api_url` or `issuer`. Up to 0.3.0 the default was the
 management API (`https://api.authio.com`), which rejected every production

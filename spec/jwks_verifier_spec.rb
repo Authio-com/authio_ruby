@@ -50,7 +50,9 @@ RSpec.describe Authio::JwksVerifier do
         "exp" => Time.now.to_i + 3600,
       )
 
-      payload = described_class.new(api_url: api_url, issuer: issuer, audience: audience).verify(token)
+      payload = described_class.new(
+        api_url: api_url, issuer: issuer, audience: audience, allow_any_project: true,
+      ).verify(token)
 
       expect(payload["sub"]).to eq("user_eddsa_test")
       expect(payload["sid"]).to eq("sess_abc")
@@ -76,7 +78,9 @@ RSpec.describe Authio::JwksVerifier do
       )
 
       expect {
-        described_class.new(api_url: api_url, issuer: issuer, audience: audience).verify(token)
+        described_class.new(
+          api_url: api_url, issuer: issuer, audience: audience, allow_any_project: true,
+        ).verify(token)
       }.to raise_error(/token missing sub/)
     end
   end
@@ -139,9 +143,18 @@ RSpec.describe "Authio::JwksVerifier tenant binding" do
     expect(claims["sub"]).to eq("user_1")
   end
 
-  it "stays permissive but warns when no project_id is configured" do
-    v = verifier(nil)
-    expect(v).to receive(:warn).with(/no project_id configured/).once
+  it "refuses to verify when no project_id is configured" do
+    expect { verifier(nil).verify(token_for("proj_anyone")) }
+      .to raise_error(Authio::Error) { |e|
+        expect(e.code).to eq("project_id_required")
+        expect(e.message).to include("AUTHIO_PROJECT_ID", "Authio.configuration.project_id")
+      }
+  end
+
+  it "accepts any project only with the explicit allow_any_project opt-out" do
+    v = Authio::JwksVerifier.new(
+      api_url: api_url, issuer: issuer, audience: audience, allow_any_project: true,
+    )
     expect(v.verify(token_for("proj_anyone"))["sub"]).to eq("user_1")
   end
 end

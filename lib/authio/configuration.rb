@@ -19,7 +19,7 @@ module Authio
     end
 
     attr_accessor :api_key, :api_url, :publishable_key, :issuer, :audience,
-                  :project_id, :sign_in_url
+                  :project_id, :sign_in_url, :allow_any_project
 
     def initialize
       @api_key = ""
@@ -36,6 +36,9 @@ module Authio
       # the docs already ask for.
       @project_id = ENV["AUTHIO_PROJECT_ID"]&.strip
       @project_id = nil if @project_id == ""
+      # Opt out of the project check. Only for tooling that verifies tokens
+      # for several Authio projects on purpose.
+      @allow_any_project = false
     end
 
     def effective_issuer
